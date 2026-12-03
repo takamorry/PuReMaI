@@ -20,6 +20,7 @@ import {
   savePracticeRecording,
   saveReferenceVideo,
   setActiveChildId,
+  updatePracticeRecording,
 } from './storage/db'
 import { HomeScreen } from './components/HomeScreen'
 import { ProfileScreen } from './components/ProfileScreen'
@@ -163,6 +164,11 @@ export default function App() {
     await refreshRecordings(activeChildId)
   }
 
+  const handleUpdateRecording = async (updated: PracticeRecording) => {
+    await updatePracticeRecording(updated)
+    setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+  }
+
   const activeChild = profiles.find((c) => c.id === activeChildId) ?? profiles[0]
   const isDarkScreen = screen.name === 'record' || screen.name === 'compare'
 
@@ -228,6 +234,7 @@ export default function App() {
           recording={rec}
           onBack={() => setScreen({ name: 'home' })}
           onRetryRecord={() => setScreen({ name: 'record', referenceId: ref.id })}
+          onUpdateRecording={handleUpdateRecording}
         />
       )
     }

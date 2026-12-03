@@ -10,6 +10,7 @@ import {
   Repeat,
   RotateCcw,
   Rows2,
+  Sparkles,
   Video,
   Volume2,
   VolumeX,
@@ -20,12 +21,15 @@ import type {
   PlaybackSpeed,
   PracticeRecording,
   ReferenceVideo,
+  ScoreSummary,
 } from '../types'
 import { getMediaBlob } from '../storage/db'
 import { formatTimePrecise } from '../utils/video'
 import { getSourceType } from '../utils/externalVideo'
+import { analyzeDanceSync, type AnalysisProgress } from '../ai/poseAnalyzer'
 import { YouTubePlayer, type YouTubePlayerHandle } from './YouTubePlayer'
 import { TikTokPlayer, type TikTokPlayerHandle } from './TikTokPlayer'
+import { SynchroMeter } from './SynchroMeter'
 
 const SPEEDS: PlaybackSpeed[] = [0.5, 0.7, 1.0]
 
@@ -35,6 +39,7 @@ interface CompareScreenProps {
   recording: PracticeRecording
   onBack: () => void
   onRetryRecord: () => void
+  onUpdateRecording: (updated: PracticeRecording) => Promise<void>
 }
 
 export function CompareScreen({
@@ -43,6 +48,7 @@ export function CompareScreen({
   recording,
   onBack,
   onRetryRecord,
+  onUpdateRecording,
 }: CompareScreenProps) {
   const sourceType = getSourceType(reference.sourceType)
   const refVideoEl = useRef<HTMLVideoElement | null>(null)
@@ -52,6 +58,20 @@ export function CompareScreen({
 
   const [refUrl, setRefUrl] = useState<string | null>(null)
   const [myUrl, setMyUrl] = useState<string | null>(null)
+  const [refBlob, setRefBlob] = useState<Blob | null>(null)
+  const [myBlob, setMyBlob] = useState<Blob | null>(null)
+
+  // Step 2: 内蔵AI解析状態
+  const [scoreSummary, setScoreSummary] = useState<ScoreSummary | undefined>(
+    recording.scoreSummary
+  )
+  const [analyzing, setAnalyzing] = useState(false)
+  const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress>({
+    phase: '準備中...',
+    percent: 0,
+  })
+  const [analysisError, setAnalysisError] = useState<string | null>(null)
+  const autoTriggeredRef = useRef(false)
 
   const [layout, setLayout] = useState<CompareLayoutMode>('side-by-side')
   const [overlayOpacity, setOverlayOpacity] = useState(0.55)
@@ -72,6 +92,61 @@ export function CompareScreen({
   const recordedRate = recording.playbackRate || 1.0
   const effectiveSpeed = sourceType === 'youtube' && speed === 0.7 ? 0.75 : speed
 
+  // Step 2: 内蔵AI解析の実行
+  const runAnalysis = useCallback(async () => {
+    if (sourceType !== 'local' || !refBlob || !myBlob || analyzing) return
+    setAnalyzing(true)
+    setAnalysisError(null)
+    setAnalysisProgress({ phase: '内蔵AIモデルを準備中...', percent: 5 })
+    try {
+      const result = await analyzeDanceSync({
+        referenceId: reference.id,
+        referenceBlob: refBlob,
+        referenceDuration: duration || reference.duration || recording.duration || 10,
+        recordingBlob: myBlob,
+        recordingPlaybackRate: recordedRate,
+        onProgress: setAnalysisProgress,
+      })
+      setScoreSummary(result)
+      await onUpdateRecording({
+        ...recording,
+        scoreSummary: result,
+      })
+    } catch (err) {
+      setAnalysisError(
+        err instanceof Error ? err.message : 'AI解析中にエラーが発生しました'
+      )
+    } finally {
+      setAnalyzing(false)
+    }
+  }, [
+    analyzing,
+    duration,
+    myBlob,
+    onUpdateRecording,
+    recordedRate,
+    recording,
+    refBlob,
+    reference.duration,
+    reference.id,
+    sourceType,
+  ])
+
+  // 手元動画で未解析の場合、画面オープン時に自動で内蔵AI解析を開始
+  useEffect(() => {
+    if (
+      sourceType === 'local' &&
+      refBlob &&
+      myBlob &&
+      !scoreSummary &&
+      !analyzing &&
+      !autoTriggeredRef.current
+    ) {
+      autoTriggeredRef.current = true
+      void runAnalysis()
+    }
+  }, [analyzing, myBlob, refBlob, runAnalysis, scoreSummary, sourceType])
+
   // 動画Blobをロード
   useEffect(() => {
     let active = true
@@ -88,10 +163,12 @@ export function CompareScreen({
       if (b1) {
         u1 = URL.createObjectURL(b1)
         setRefUrl(u1)
+        setRefBlob(b1)
       }
       if (b2) {
         u2 = URL.createObjectURL(b2)
         setMyUrl(u2)
+        setMyBlob(b2)
       }
     })
     return () => {
@@ -266,6 +343,23 @@ export function CompareScreen({
   const handleClearLoop = () => {
     setLoopA(null)
     setLoopB(null)
+  }
+
+  const handleToggleWeakLoop = () => {
+    const wr = scoreSummary?.weakRange
+    if (!wr) return
+    const alreadyActive =
+      loopA !== null &&
+      loopB !== null &&
+      Math.abs(loopA - wr.startTime) < 0.3 &&
+      Math.abs(loopB - wr.endTime) < 0.3
+    if (alreadyActive) {
+      handleClearLoop()
+    } else {
+      setLoopA(wr.startTime)
+      setLoopB(wr.endTime)
+      seekBoth(wr.startTime)
+    }
   }
 
   const renderRefPane = () => {
@@ -467,51 +561,93 @@ export function CompareScreen({
 
       {/* 操作ドック */}
       <div className="control-dock">
-        {/* Step 2 予約枠：内蔵AI 時系列一致度グラフ */}
-        <div className="ai-placeholder-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Activity size={15} color="#818CF8" />
-            <span>
-              {sourceType === 'local' ? (
-                <>
-                  <strong>Step 2 予定：</strong>内蔵AI ダンス一致度グラフ＆面積スコア
-                </>
-              ) : sourceType === 'tiktok' ? (
-                <>
-                  TikTok画面の ▶ を押すと自分の動画も自動で同時再生されます
-                </>
-              ) : (
-                <>
-                  公式埋め込み再生中（AIスコアは手元のMP4動画に対応）
-                </>
-              )}
+        {/* Step 2：内蔵AI シンクロメーター＆スコア */}
+        {sourceType === 'local' ? (
+          analyzing ? (
+            <div className="synchro-box">
+              <div className="synchro-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: '#FBCFE8' }}>
+                  <Sparkles size={14} color="#F472B6" />
+                  <span>{analysisProgress.phase}</span>
+                </div>
+                <span style={{ fontSize: 12, fontWeight: 800, color: '#F472B6' }}>
+                  {analysisProgress.percent}%
+                </span>
+              </div>
+              <div className="ai-progress-bar">
+                <div
+                  className="ai-progress-fill"
+                  style={{ width: `${analysisProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          ) : scoreSummary ? (
+            <SynchroMeter
+              summary={scoreSummary}
+              currentTime={currentTime}
+              duration={duration}
+              isPlaying={isPlaying}
+              loopA={loopA}
+              loopB={loopB}
+              onSeek={seekBoth}
+              onToggleWeakLoop={handleToggleWeakLoop}
+              onReanalyze={() => void runAnalysis()}
+            />
+          ) : (
+            <div className="synchro-box">
+              <div className="synchro-header">
+                <span style={{ fontSize: 11, color: analysisError ? '#FCA5A5' : '#CBD5E1' }}>
+                  {analysisError || '内蔵AIでビート別シンクロメーターを作成できます'}
+                </span>
+                <button
+                  className="btn btn-primary"
+                  style={{ padding: '6px 10px', fontSize: 11 }}
+                  onClick={() => void runAnalysis()}
+                >
+                  <Sparkles size={13} />
+                  AI採点する
+                </button>
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="ai-placeholder-banner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Activity size={15} color="#818CF8" />
+              <span>
+                {sourceType === 'tiktok'
+                  ? 'TikTok画面の ▶ を押すと自分の動画も自動で同時再生されます'
+                  : '公式埋め込み再生中（シンクロメーターは手元のMP4動画に対応）'}
+              </span>
+            </div>
+            <span
+              style={{
+                background: 'rgba(129, 140, 248, 0.25)',
+                padding: '2px 7px',
+                borderRadius: 999,
+                fontWeight: 700,
+                fontSize: 10,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {sourceType.toUpperCase()}
             </span>
           </div>
-          <span
-            style={{
-              background: 'rgba(129, 140, 248, 0.25)',
-              padding: '2px 7px',
-              borderRadius: 999,
-              fontWeight: 700,
-              fontSize: 10,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {sourceType === 'local' ? 'オンデバイスAI' : sourceType.toUpperCase()}
-          </span>
-        </div>
+        )}
 
-        {/* シークバー */}
+        {/* シークバー（シンクロメーター非表示時のみ表示、時間表示は常時表示） */}
         <div>
-          <input
-            className="seek-slider"
-            type="range"
-            min={0}
-            max={duration || 1}
-            step={0.05}
-            value={Math.min(currentTime, duration || 1)}
-            onChange={(e) => seekBoth(Number(e.target.value))}
-          />
+          {!(sourceType === 'local' && scoreSummary) && (
+            <input
+              className="seek-slider"
+              type="range"
+              min={0}
+              max={duration || 1}
+              step={0.05}
+              value={Math.min(currentTime, duration || 1)}
+              onChange={(e) => seekBoth(Number(e.target.value))}
+            />
+          )}
           <div
             style={{
               display: 'flex',

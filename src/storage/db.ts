@@ -2,11 +2,12 @@ import type {
   ChildProfile,
   ParentAccount,
   PracticeRecording,
+  ReferenceAnalysisCache,
   ReferenceVideo,
 } from '../types'
 
 const DB_NAME = 'puremai_local_db'
-const DB_VERSION = 1
+const DB_VERSION = 2
 
 const STORES = {
   parentAccounts: 'parentAccounts',
@@ -14,6 +15,7 @@ const STORES = {
   referenceVideos: 'referenceVideos',
   practiceRecordings: 'practiceRecordings',
   mediaBlobs: 'mediaBlobs',
+  referenceAnalysis: 'referenceAnalysis',
 } as const
 
 const ACTIVE_CHILD_KEY = 'puremai_active_child_id'
@@ -44,6 +46,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.mediaBlobs)) {
         db.createObjectStore(STORES.mediaBlobs, { keyPath: 'id' })
+      }
+      if (!db.objectStoreNames.contains(STORES.referenceAnalysis)) {
+        db.createObjectStore(STORES.referenceAnalysis, { keyPath: 'referenceId' })
       }
     }
 
@@ -233,4 +238,28 @@ export async function getMediaBlob(id: string): Promise<Blob | undefined> {
     (tx) => tx.objectStore(STORES.mediaBlobs).get(id)
   )
   return record?.blob
+}
+
+export async function updatePracticeRecording(recording: PracticeRecording): Promise<void> {
+  await runTx(STORES.practiceRecordings, 'readwrite', (tx) =>
+    tx.objectStore(STORES.practiceRecordings).put(recording)
+  )
+}
+
+export async function getReferenceAnalysis(
+  referenceId: string
+): Promise<ReferenceAnalysisCache | undefined> {
+  return runTx<ReferenceAnalysisCache | undefined>(
+    STORES.referenceAnalysis,
+    'readonly',
+    (tx) => tx.objectStore(STORES.referenceAnalysis).get(referenceId)
+  )
+}
+
+export async function saveReferenceAnalysis(
+  cache: ReferenceAnalysisCache
+): Promise<void> {
+  await runTx(STORES.referenceAnalysis, 'readwrite', (tx) =>
+    tx.objectStore(STORES.referenceAnalysis).put(cache)
+  )
 }

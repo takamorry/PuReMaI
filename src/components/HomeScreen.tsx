@@ -370,8 +370,15 @@ export function HomeScreen({
                                 {formatDateShort(rec.createdAt)}
                               </span>
                             </div>
-                            <div style={{ fontSize: 11, color: '#64748B' }}>
-                              {formatDuration(rec.duration)} / 速度 {rec.playbackRate}x
+                            <div style={{ fontSize: 11, color: '#64748B', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span>
+                                {formatDuration(rec.duration)} / 速度 {rec.playbackRate}x
+                              </span>
+                              {rec.scoreSummary && (
+                                <span className="badge" style={{ padding: '1px 6px', fontSize: 10 }}>
+                                  スコア {rec.scoreSummary.score}%
+                                </span>
+                              )}
                             </div>
                           </div>
                           <div style={{ display: 'flex', gap: 6 }}>

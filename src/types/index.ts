@@ -40,15 +40,45 @@ export interface ReferenceVideo {
   createdAt: number
 }
 
-/** Step 2 で内蔵AI解析結果（時系列一致度・面積スコア）を保存するための型 */
+/** Step 2 内蔵AI解析結果（ビート別一致度・スコア） */
 export interface TimelineScorePoint {
+  beatIndex: number
   time: number
   similarity: number // 0 ~ 100
 }
 
+export interface WeakBeatRange {
+  startBeat: number
+  endBeat: number
+  startTime: number
+  endTime: number
+  avgSimilarity: number
+}
+
 export interface ScoreSummary {
-  areaScore: number // 0 ~ 100（グラフ面積ベース）
+  score: number // 0 ~ 100（シンクロメーター面積ベース）
+  bpm: number
+  beatOffset: number
+  beatInterval: number
   timeline: TimelineScorePoint[]
+  weakRange?: WeakBeatRange
+  mirroredMatch: boolean
+  analyzedAt: number
+}
+
+export interface PosePoint {
+  x: number
+  y: number
+  visibility: number
+}
+
+export interface ReferenceAnalysisCache {
+  referenceId: string
+  bpm: number
+  beatOffset: number
+  beatInterval: number
+  beats: number[]
+  poses: (PosePoint[] | null)[]
   analyzedAt: number
 }
 
