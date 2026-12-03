@@ -412,6 +412,17 @@ export function HomeScreen({
             })}
           </div>
         )}
+
+        <div
+          style={{
+            marginTop: 22,
+            textAlign: 'center',
+            fontSize: 11,
+            color: '#94A3B8',
+          }}
+        >
+          PuReMaI v{__APP_VERSION__}
+        </div>
       </div>
 
       {/* 動画ファイル取り込み確認モーダル */}

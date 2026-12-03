@@ -1,5 +1,6 @@
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision'
 import type {
+  CompactSkeleton,
   PosePoint,
   ReferenceAnalysisCache,
   ScoreSummary,
@@ -8,6 +9,22 @@ import type {
 } from '../types'
 import { getReferenceAnalysis, saveReferenceAnalysis } from '../storage/db'
 import { detectBeatsFromVideoBlob } from './beatDetector'
+
+// 骨格オーバーレイ保存用の主要12関節インデックス
+const SKELETON_INDICES = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28] as const
+
+function toCompactSkeleton(pose: PosePoint[] | null): CompactSkeleton {
+  if (!pose) return null
+  return SKELETON_INDICES.map((idx) => {
+    const p = pose[idx]
+    if (!p) return [0, 0, 0] as const
+    return [
+      Math.round(p.x * 1000) / 1000,
+      Math.round(p.y * 1000) / 1000,
+      Math.round(p.visibility * 100) / 100,
+    ] as const
+  })
+}
 
 // MediaPipe Pose 33ランドマークのうち、ダンスのポーズ比較に使う主要関節ペア（ボーン）
 // 11:左肩 12:右肩 13:左肘 14:右肘 15:左手首 16:右手首 23:左腰 24:右腰 25:左膝 26:右膝 27:左足首 28:右足首
@@ -362,6 +379,8 @@ export async function analyzeDanceSync(params: {
     beatIndex: idx,
     time,
     similarity: chosen[idx] ?? 0,
+    refSkeleton: toCompactSkeleton(refCache.poses[idx] ?? null),
+    mySkeleton: toCompactSkeleton(myPoses[idx] ?? null),
   }))
 
   // 4. グラフの下側面積（台形則）から総合スコア（0〜100）を算出

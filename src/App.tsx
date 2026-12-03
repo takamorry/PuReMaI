@@ -169,6 +169,11 @@ export default function App() {
     setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
   }
 
+  const handleUpdateReference = async (updated: ReferenceVideo) => {
+    await saveReferenceVideo(updated)
+    setReferences((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+  }
+
   const activeChild = profiles.find((c) => c.id === activeChildId) ?? profiles[0]
   const isDarkScreen = screen.name === 'record' || screen.name === 'compare'
 
@@ -235,6 +240,7 @@ export default function App() {
           onBack={() => setScreen({ name: 'home' })}
           onRetryRecord={() => setScreen({ name: 'record', referenceId: ref.id })}
           onUpdateRecording={handleUpdateRecording}
+          onUpdateReference={handleUpdateReference}
         />
       )
     }

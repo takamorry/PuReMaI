@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Repeat, Sparkles } from 'lucide-react'
+import { Flag, Repeat, Sparkles } from 'lucide-react'
 import type { ScoreSummary } from '../types'
 
 const BEAT_WIDTH_PX = 42
@@ -7,24 +7,28 @@ const CANVAS_HEIGHT = 96
 
 interface SynchroMeterProps {
   summary: ScoreSummary
+  countOriginBeat: number
   currentTime: number
   duration: number
   isPlaying: boolean
   loopA: number | null
   loopB: number | null
   onSeek: (seconds: number) => void
+  onSetCountOrigin: (beatIndex: number) => void
   onToggleWeakLoop: () => void
   onReanalyze?: () => void
 }
 
 export function SynchroMeter({
   summary,
+  countOriginBeat,
   currentTime,
   duration,
   isPlaying,
   loopA,
   loopB,
   onSeek,
+  onSetCountOrigin,
   onToggleWeakLoop,
   onReanalyze,
 }: SynchroMeterProps) {
@@ -152,8 +156,12 @@ export function SynchroMeter({
       break
     }
   }
-  const eightNum = Math.floor(currentBeatIdx / 8) + 1
-  const countNum = (currentBeatIdx % 8) + 1
+  const shiftedCurrent = currentBeatIdx - countOriginBeat
+  const countNum = (((shiftedCurrent % 8) + 8) % 8) + 1
+  const eightLabel =
+    shiftedCurrent < 0
+      ? `じゅんび・${countNum}/8`
+      : `${Math.floor(shiftedCurrent / 8) + 1}エイト・${countNum}/8`
   const currentBeatScore = timeline[currentBeatIdx]?.similarity ?? 0
 
   const isWeakLoopActive =
@@ -209,14 +217,16 @@ export function SynchroMeter({
       ctx.fillRect(lx1, padT, lx2 - lx1, plotH)
     }
 
-    // ビート縦線＆エイトカウント番号 (1~8)
+    // ビート縦線＆エイトカウント番号 (1~8：countOriginBeat を起点にシフト)
     ctx.font = 'bold 10px sans-serif'
     ctx.textAlign = 'center'
     for (let i = 0; i < totalBeats; i++) {
       const x = xForIdx(i)
-      const isEightStart = i % 8 === 0
+      const shifted = i - countOriginBeat
+      const cNum = (((shifted % 8) + 8) % 8) + 1
+      const isEightStart = cNum === 1
       ctx.strokeStyle = isEightStart
-        ? 'rgba(244, 114, 182, 0.42)'
+        ? 'rgba(244, 114, 182, 0.48)'
         : 'rgba(255, 255, 255, 0.08)'
       ctx.lineWidth = isEightStart ? 1.5 : 1
       ctx.beginPath()
@@ -224,7 +234,6 @@ export function SynchroMeter({
       ctx.lineTo(x, padT + plotH)
       ctx.stroke()
 
-      const cNum = (i % 8) + 1
       ctx.fillStyle = isEightStart ? '#F472B6' : '#64748B'
       ctx.fillText(String(cNum), x, CANVAS_HEIGHT - 5)
     }
@@ -269,6 +278,7 @@ export function SynchroMeter({
       }
     }
   }, [
+    countOriginBeat,
     halfPad,
     loopA,
     loopB,
@@ -322,7 +332,7 @@ export function SynchroMeter({
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              {eightNum}エイト・{countNum}/8
+              {eightLabel}
             </div>
             <div style={{ fontSize: 9, color: '#94A3B8' }}>BPM {summary.bpm}</div>
           </div>
@@ -353,26 +363,43 @@ export function SynchroMeter({
           }}
         >
           <span style={{ fontWeight: 700, color: '#CBD5E1' }}>
-            シンクロメーター（横スクロールで頭出し）
+            シンクロメーター
           </span>
-          {summary.weakRange && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
             <button
               className="btn"
               style={{
-                padding: '2px 8px',
+                padding: '2px 7px',
                 fontSize: 10,
                 borderRadius: 999,
-                background: isWeakLoopActive
-                  ? '#EC6D9C'
-                  : 'rgba(245, 158, 11, 0.2)',
-                color: isWeakLoopActive ? '#fff' : '#FCD34D',
+                background: 'rgba(244, 114, 182, 0.2)',
+                color: '#FBCFE8',
               }}
-              onClick={onToggleWeakLoop}
+              onClick={() => onSetCountOrigin(currentBeatIdx)}
+              title="今の中央ビートをカウント1にする"
             >
-              <Repeat size={10} />
-              {isWeakLoopActive ? 'ループ中' : '苦手ビートをループ'}
+              <Flag size={10} />
+              ここを1
             </button>
-          )}
+            {summary.weakRange && (
+              <button
+                className="btn"
+                style={{
+                  padding: '2px 7px',
+                  fontSize: 10,
+                  borderRadius: 999,
+                  background: isWeakLoopActive
+                    ? '#EC6D9C'
+                    : 'rgba(245, 158, 11, 0.2)',
+                  color: isWeakLoopActive ? '#fff' : '#FCD34D',
+                }}
+                onClick={onToggleWeakLoop}
+              >
+                <Repeat size={10} />
+                {isWeakLoopActive ? 'ループ中' : '苦手ループ'}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="synchro-track-wrap">

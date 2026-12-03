@@ -263,6 +263,17 @@ export function ProfileScreen({
             </div>
           </form>
         )}
+
+        <div
+          style={{
+            marginTop: 24,
+            textAlign: 'center',
+            fontSize: 11,
+            color: '#94A3B8',
+          }}
+        >
+          PuReMaI（プレマイ） アプリバージョン v{__APP_VERSION__}
+        </div>
       </div>
     </>
   )

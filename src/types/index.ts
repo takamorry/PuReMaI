@@ -37,14 +37,21 @@ export interface ReferenceVideo {
   mimeType: string
   fileSize: number
   thumbnailDataUrl?: string
+  /** カウント1の起点となるビート番号（ユーザーが「ここを1」で調整可能） */
+  countOriginBeat?: number
   createdAt: number
 }
 
-/** Step 2 内蔵AI解析結果（ビート別一致度・スコア） */
+/** 骨格オーバーレイ描画用の軽量関節座標（12主要関節: 11,12,13,14,15,16,23,24,25,26,27,28） */
+export type CompactSkeleton = (readonly [number, number, number])[] | null
+
+/** Step 2 内蔵AI解析結果（ビート別一致度・スコア・骨格） */
 export interface TimelineScorePoint {
   beatIndex: number
   time: number
   similarity: number // 0 ~ 100
+  refSkeleton?: CompactSkeleton
+  mySkeleton?: CompactSkeleton
 }
 
 export interface WeakBeatRange {
@@ -60,6 +67,7 @@ export interface ScoreSummary {
   bpm: number
   beatOffset: number
   beatInterval: number
+  countOriginBeat?: number
   timeline: TimelineScorePoint[]
   weakRange?: WeakBeatRange
   mirroredMatch: boolean

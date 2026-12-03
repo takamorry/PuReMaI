@@ -1,7 +1,7 @@
 {
   "name": "puremai",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "PuReMaI (プレマイ) - 子ども向けダンス練習アプリ MVP",
   "type": "module",
   "scripts": {

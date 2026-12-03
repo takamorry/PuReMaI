@@ -6,6 +6,7 @@ import {
   FlipHorizontal2,
   Layers,
   Pause,
+  PersonStanding,
   Play,
   Repeat,
   RotateCcw,
@@ -30,6 +31,7 @@ import { analyzeDanceSync, type AnalysisProgress } from '../ai/poseAnalyzer'
 import { YouTubePlayer, type YouTubePlayerHandle } from './YouTubePlayer'
 import { TikTokPlayer, type TikTokPlayerHandle } from './TikTokPlayer'
 import { SynchroMeter } from './SynchroMeter'
+import { SkeletonOverlay } from './SkeletonOverlay'
 
 const SPEEDS: PlaybackSpeed[] = [0.5, 0.7, 1.0]
 
@@ -40,6 +42,7 @@ interface CompareScreenProps {
   onBack: () => void
   onRetryRecord: () => void
   onUpdateRecording: (updated: PracticeRecording) => Promise<void>
+  onUpdateReference: (updated: ReferenceVideo) => Promise<void>
 }
 
 export function CompareScreen({
@@ -49,6 +52,7 @@ export function CompareScreen({
   onBack,
   onRetryRecord,
   onUpdateRecording,
+  onUpdateReference,
 }: CompareScreenProps) {
   const sourceType = getSourceType(reference.sourceType)
   const refVideoEl = useRef<HTMLVideoElement | null>(null)
@@ -79,6 +83,10 @@ export function CompareScreen({
   const [mirrorRef, setMirrorRef] = useState(false)
   const [mirrorMy, setMirrorMy] = useState(recording.mirrored)
   const [mutedRef, setMutedRef] = useState(false)
+  const [showSkeleton, setShowSkeleton] = useState(true)
+  const [countOriginBeat, setCountOriginBeat] = useState<number>(
+    reference.countOriginBeat ?? recording.scoreSummary?.countOriginBeat ?? 0
+  )
 
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -368,6 +376,38 @@ export function CompareScreen({
     }
   }
 
+  const handleSetCountOrigin = (beatIdx: number) => {
+    setCountOriginBeat(beatIdx)
+    void onUpdateReference({
+      ...reference,
+      countOriginBeat: beatIdx,
+    })
+    if (scoreSummary) {
+      const nextSummary: ScoreSummary = {
+        ...scoreSummary,
+        countOriginBeat: beatIdx,
+      }
+      setScoreSummary(nextSummary)
+      void onUpdateRecording({
+        ...recording,
+        scoreSummary: nextSummary,
+      })
+    }
+  }
+
+  const hasSkeletonData = Boolean(
+    scoreSummary?.timeline.some((pt) => pt.refSkeleton || pt.mySkeleton)
+  )
+
+  const handleToggleSkeleton = () => {
+    const next = !showSkeleton
+    setShowSkeleton(next)
+    // 骨格データがない旧解析データの場合は自動で再解析して骨格を付与
+    if (next && sourceType === 'local' && scoreSummary && !hasSkeletonData && !analyzing) {
+      void runAnalysis()
+    }
+  }
+
   const renderRefPane = () => {
     if (sourceType === 'youtube' && reference.externalVideoId) {
       return (
@@ -554,12 +594,30 @@ export function CompareScreen({
                     : ''}
               </span>
               {renderRefPane()}
+              {sourceType === 'local' && showSkeleton && scoreSummary && hasSkeletonData && (
+                <SkeletonOverlay
+                  timeline={scoreSummary.timeline}
+                  role="ref"
+                  currentTime={currentTime}
+                  mirrored={mirrorRef}
+                  videoEl={refVideoEl.current}
+                />
+              )}
             </div>
             <div className="video-pane">
               <span className="pane-tag" style={{ background: 'rgba(236,109,156,0.9)' }}>
                 {activeChild.name}
               </span>
               {renderMyVideo()}
+              {sourceType === 'local' && showSkeleton && scoreSummary && hasSkeletonData && (
+                <SkeletonOverlay
+                  timeline={scoreSummary.timeline}
+                  role="my"
+                  currentTime={currentTime}
+                  mirrored={mirrorMy}
+                  videoEl={myVideoEl.current}
+                />
+              )}
             </div>
           </div>
         )}
@@ -590,12 +648,14 @@ export function CompareScreen({
           ) : scoreSummary ? (
             <SynchroMeter
               summary={scoreSummary}
+              countOriginBeat={countOriginBeat}
               currentTime={currentTime}
               duration={duration}
               isPlaying={isPlaying}
               loopA={loopA}
               loopB={loopB}
               onSeek={seekBoth}
+              onSetCountOrigin={handleSetCountOrigin}
               onToggleWeakLoop={handleToggleWeakLoop}
               onReanalyze={() => void runAnalysis()}
             />
@@ -796,6 +856,17 @@ export function CompareScreen({
           </div>
 
           <div style={{ display: 'flex', gap: 4 }}>
+            {sourceType === 'local' && (
+              <button
+                className={`btn btn-dark ${showSkeleton ? 'active' : ''}`}
+                style={{ padding: '6px 8px', fontSize: 11 }}
+                onClick={handleToggleSkeleton}
+                title="骨格オーバーレイ ON/OFF"
+              >
+                <PersonStanding size={13} />
+                骨格
+              </button>
+            )}
             {sourceType === 'local' && (
               <button
                 className={`btn btn-dark ${mirrorRef ? 'active' : ''}`}
