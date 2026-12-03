@@ -42,6 +42,9 @@ export function RecordScreen({
   const ttRef = useRef<TikTokPlayerHandle | null>(null)
   const camVideoEl = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const cropRafRef = useRef<number | null>(null)
+  const cropStreamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const recordStartTimeRef = useRef<number>(0)
@@ -96,6 +99,7 @@ export function RecordScreen({
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
+          aspectRatio: { ideal: 9 / 16 },
           width: { ideal: 720 },
           height: { ideal: 1280 },
         },
@@ -116,9 +120,21 @@ export function RecordScreen({
     }
   }, [])
 
+  const stopCropLoop = useCallback(() => {
+    if (cropRafRef.current !== null) {
+      cancelAnimationFrame(cropRafRef.current)
+      cropRafRef.current = null
+    }
+    if (cropStreamRef.current) {
+      cropStreamRef.current.getTracks().forEach((t) => t.stop())
+      cropStreamRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     void startCamera()
     return () => {
+      stopCropLoop()
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         recorderRef.current.stop()
       }
@@ -126,7 +142,7 @@ export function RecordScreen({
         streamRef.current.getTracks().forEach((t) => t.stop())
       }
     }
-  }, [startCamera])
+  }, [startCamera, stopCropLoop])
 
   // ローカル動画の再生速度（音程維持）反映
   useEffect(() => {
@@ -169,14 +185,59 @@ export function RecordScreen({
   }, [sourceType])
 
   const beginActualRecording = useCallback(() => {
-    const stream = streamRef.current
-    if (!stream) return
+    const rawStream = streamRef.current
+    const camEl = camVideoEl.current
+    if (!rawStream) return
+
+    stopCropLoop()
+
+    // カメラ映像が横長の場合は 9:16 縦長に中央クロップして録画する
+    let targetStream: MediaStream = rawStream
+    const vw = camEl?.videoWidth ?? 0
+    const vh = camEl?.videoHeight ?? 0
+    if (camEl && vw > 0 && vh > 0 && vw >= vh && typeof HTMLCanvasElement.prototype.captureStream === 'function') {
+      const outW = 540
+      const outH = 960
+      const canvas = cropCanvasRef.current ?? document.createElement('canvas')
+      canvas.width = outW
+      canvas.height = outH
+      cropCanvasRef.current = canvas
+      const ctx = canvas.getContext('2d')
+
+      if (ctx) {
+        const targetRatio = outW / outH // 9/16
+        const drawFrame = () => {
+          const curW = camEl.videoWidth
+          const curH = camEl.videoHeight
+          if (curW > 0 && curH > 0) {
+            const srcRatio = curW / curH
+            let sx = 0
+            let sy = 0
+            let sw = curW
+            let sh = curH
+            if (srcRatio > targetRatio) {
+              sw = curH * targetRatio
+              sx = (curW - sw) / 2
+            } else {
+              sh = curW / targetRatio
+              sy = (curH - sh) / 2
+            }
+            ctx.drawImage(camEl, sx, sy, sw, sh, 0, 0, outW, outH)
+          }
+          cropRafRef.current = requestAnimationFrame(drawFrame)
+        }
+        drawFrame()
+        const captured = canvas.captureStream(30)
+        cropStreamRef.current = captured
+        targetStream = captured
+      }
+    }
 
     chunksRef.current = []
     const mimeType = pickSupportedRecorderMimeType()
     const recorder = mimeType
-      ? new MediaRecorder(stream, { mimeType })
-      : new MediaRecorder(stream)
+      ? new MediaRecorder(targetStream, { mimeType })
+      : new MediaRecorder(targetStream)
 
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
@@ -188,6 +249,7 @@ export function RecordScreen({
       sourceType === 'youtube' && speed === 0.7 ? 0.75 : speed
 
     recorder.onstop = () => {
+      stopCropLoop()
       setIsRecording(false)
       const measuredDuration = Math.max(
         0.5,
@@ -261,7 +323,7 @@ export function RecordScreen({
 
     recorder.start(250)
     playCountdownBeep(true)
-  }, [activeChild.id, mirrorCam, onSavedRecording, reference.id, sourceType, speed])
+  }, [activeChild.id, mirrorCam, onSavedRecording, reference.id, sourceType, speed, stopCropLoop])
 
   // 録画ボタンと同時に即スタート（停止も同ボタン）
   const handleShutterClick = () => {
