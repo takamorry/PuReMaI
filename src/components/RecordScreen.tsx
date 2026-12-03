@@ -48,6 +48,7 @@ export function RecordScreen({
   const recorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const recordStartTimeRef = useRef<number>(0)
+  const countdownTimerRef = useRef<number | null>(null)
 
   const [refUrl, setRefUrl] = useState<string | null>(null)
   const [ytReady, setYtReady] = useState(false)
@@ -60,6 +61,7 @@ export function RecordScreen({
   const [mutedRef, setMutedRef] = useState(false)
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false)
 
+  const [countdown, setCountdown] = useState<number | null>(null)
   const [isRecording, setIsRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -134,6 +136,9 @@ export function RecordScreen({
   useEffect(() => {
     void startCamera()
     return () => {
+      if (countdownTimerRef.current !== null) {
+        window.clearTimeout(countdownTimerRef.current)
+      }
       stopCropLoop()
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         recorderRef.current.stop()
@@ -325,19 +330,65 @@ export function RecordScreen({
     playCountdownBeep(true)
   }, [activeChild.id, mirrorCam, onSavedRecording, reference.id, sourceType, speed, stopCropLoop])
 
-  // 録画ボタンと同時に即スタート（停止も同ボタン）
+  // 録画ボタン押下：3秒カウントダウン後に録画＆再生を同時スタート（停止・キャンセルも同ボタン）
   const handleShutterClick = () => {
     if (saving) return
     if (isRecording) {
       stopRecording()
       return
     }
+    if (countdown !== null) {
+      if (countdownTimerRef.current !== null) {
+        window.clearTimeout(countdownTimerRef.current)
+        countdownTimerRef.current = null
+      }
+      setCountdown(null)
+      return
+    }
     if (!cameraReady || !isReferenceReady) return
-    beginActualRecording()
+
+    // iOS Safari で3秒後の自動再生がブロックされないよう、タップ直下で再生権限を事前アンロック
+    if (sourceType === 'local' && refVideoEl.current) {
+      const v = refVideoEl.current
+      v.pause()
+      v.currentTime = 0
+      const unlock = v.play()
+      if (unlock) {
+        unlock
+          .then(() => {
+            v.pause()
+            v.currentTime = 0
+          })
+          .catch(() => {})
+      }
+      setIsPreviewPlaying(false)
+    } else if (sourceType === 'youtube') {
+      ytRef.current?.pause()
+      ytRef.current?.seekTo(0)
+      setIsPreviewPlaying(false)
+    } else if (sourceType === 'tiktok') {
+      ttRef.current?.pause()
+      setIsPreviewPlaying(false)
+    }
+
+    const tick = (n: number) => {
+      setCountdown(n)
+      playCountdownBeep(false)
+      countdownTimerRef.current = window.setTimeout(() => {
+        if (n > 1) {
+          tick(n - 1)
+        } else {
+          countdownTimerRef.current = null
+          setCountdown(null)
+          beginActualRecording()
+        }
+      }, 1000)
+    }
+    tick(3)
   }
 
   const togglePreviewPlay = () => {
-    if (isRecording) return
+    if (isRecording || countdown !== null) return
     if (sourceType === 'local' && refVideoEl.current) {
       if (refVideoEl.current.paused) {
         void refVideoEl.current.play()
@@ -506,6 +557,16 @@ export function RecordScreen({
           </div>
         </div>
 
+        {/* 3秒カウントダウン特大オーバーレイ */}
+        {countdown !== null && (
+          <div className="countdown-overlay">
+            <div style={{ color: '#FBCFE8', fontWeight: 800, fontSize: 18, marginBottom: 10 }}>
+              じゅんびしてね！
+            </div>
+            <div className="countdown-number">{countdown}</div>
+          </div>
+        )}
+
         {/* 保存中オーバーレイ */}
         {saving && (
           <div className="countdown-overlay">
@@ -565,7 +626,7 @@ export function RecordScreen({
         <div className="control-row" style={{ justifyContent: 'space-around' }}>
           <button
             className="btn btn-dark"
-            disabled={isRecording || !isReferenceReady}
+            disabled={isRecording || countdown !== null || !isReferenceReady}
             onClick={togglePreviewPlay}
             style={{ minWidth: 96 }}
           >
@@ -591,7 +652,11 @@ export function RecordScreen({
               lineHeight: 1.4,
             }}
           >
-            {isRecording ? '赤いボタンで\n録画おわり' : 'タップで\n再生＋録画開始'}
+            {isRecording
+              ? '赤いボタンで\n録画おわり'
+              : countdown !== null
+                ? 'タップで\nキャンセル'
+                : '3秒カウント後\n再生＋録画開始'}
           </div>
         </div>
       </div>

@@ -88,6 +88,81 @@ export function CompareScreen({
     reference.countOriginBeat ?? recording.scoreSummary?.countOriginBeat ?? 0
   )
 
+  // 自分の動画のピンチズーム＆位置微調整（0.6x 〜 3.0x）
+  const [myZoom, setMyZoom] = useState(1.0)
+  const [myPan, setMyPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const pinchStartDistRef = useRef<number | null>(null)
+  const pinchStartZoomRef = useRef<number>(1.0)
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(
+    null
+  )
+  const lastTapRef = useRef<number>(0)
+
+  const resetMyZoom = () => {
+    setMyZoom(1.0)
+    setMyPan({ x: 0, y: 0 })
+  }
+
+  const handleMyTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX
+      const dy = e.touches[0].clientY - e.touches[1].clientY
+      pinchStartDistRef.current = Math.hypot(dx, dy)
+      pinchStartZoomRef.current = myZoom
+      dragStartRef.current = null
+    } else if (e.touches.length === 1) {
+      const now = Date.now()
+      if (now - lastTapRef.current < 280) {
+        resetMyZoom()
+        lastTapRef.current = 0
+        return
+      }
+      lastTapRef.current = now
+      if (myZoom !== 1.0 || myPan.x !== 0 || myPan.y !== 0) {
+        dragStartRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          panX: myPan.x,
+          panY: myPan.y,
+        }
+      }
+    }
+  }
+
+  const handleMyTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX
+      const dy = e.touches[0].clientY - e.touches[1].clientY
+      const dist = Math.hypot(dx, dy)
+      const ratio = dist / Math.max(10, pinchStartDistRef.current)
+      const nextZoom = Math.max(0.6, Math.min(3.0, pinchStartZoomRef.current * ratio))
+      setMyZoom(Number(nextZoom.toFixed(2)))
+    } else if (e.touches.length === 1 && dragStartRef.current) {
+      const dx = e.touches[0].clientX - dragStartRef.current.x
+      const dy = e.touches[0].clientY - dragStartRef.current.y
+      const maxPan = 180 * Math.max(1, myZoom)
+      setMyPan({
+        x: Math.max(-maxPan, Math.min(maxPan, dragStartRef.current.panX + dx)),
+        y: Math.max(-maxPan, Math.min(maxPan, dragStartRef.current.panY + dy)),
+      })
+    }
+  }
+
+  const handleMyTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStartDistRef.current = null
+    }
+    if (e.touches.length === 0) {
+      dragStartRef.current = null
+    }
+  }
+
+  const handleMyWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const delta = -e.deltaY * 0.0015
+    setMyZoom((prev) => Number(Math.max(0.6, Math.min(3.0, prev + delta)).toFixed(2)))
+  }
+
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(
@@ -572,10 +647,51 @@ export function CompareScreen({
                 position: 'absolute',
                 inset: 0,
                 background: 'transparent',
-                pointerEvents: 'none',
+                touchAction: 'none',
               }}
+              onTouchStart={handleMyTouchStart}
+              onTouchMove={handleMyTouchMove}
+              onTouchEnd={handleMyTouchEnd}
+              onWheel={handleMyWheel}
             >
-              {renderMyVideo({ opacity: overlayOpacity })}
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  height: '100%',
+                  transform: `translate(${myPan.x}px, ${myPan.y}px) scale(${myZoom})`,
+                  transformOrigin: 'center center',
+                  willChange: 'transform',
+                }}
+              >
+                {renderMyVideo({ opacity: overlayOpacity })}
+                {showSkeleton && scoreSummary && hasSkeletonData && (
+                  <SkeletonOverlay
+                    timeline={scoreSummary.timeline}
+                    role="my"
+                    currentTime={currentTime}
+                    mirrored={mirrorMy}
+                    videoEl={myVideoEl.current}
+                  />
+                )}
+              </div>
+              {(myZoom !== 1.0 || myPan.x !== 0 || myPan.y !== 0) && (
+                <button
+                  className="btn btn-dark"
+                  style={{
+                    position: 'absolute',
+                    top: 8,
+                    right: 8,
+                    zIndex: 10,
+                    padding: '3px 8px',
+                    fontSize: 10,
+                    borderRadius: 999,
+                  }}
+                  onClick={resetMyZoom}
+                >
+                  {myZoom.toFixed(1)}x ↺
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -604,20 +720,55 @@ export function CompareScreen({
                 />
               )}
             </div>
-            <div className="video-pane">
+            <div
+              className="video-pane"
+              style={{ touchAction: 'none' }}
+              onTouchStart={handleMyTouchStart}
+              onTouchMove={handleMyTouchMove}
+              onTouchEnd={handleMyTouchEnd}
+              onWheel={handleMyWheel}
+            >
               <span className="pane-tag" style={{ background: 'rgba(236,109,156,0.9)' }}>
                 {activeChild.name}
               </span>
-              {renderMyVideo()}
-              {sourceType === 'local' && showSkeleton && scoreSummary && hasSkeletonData && (
-                <SkeletonOverlay
-                  timeline={scoreSummary.timeline}
-                  role="my"
-                  currentTime={currentTime}
-                  mirrored={mirrorMy}
-                  videoEl={myVideoEl.current}
-                />
+              {(myZoom !== 1.0 || myPan.x !== 0 || myPan.y !== 0) && (
+                <button
+                  className="btn btn-dark"
+                  style={{
+                    position: 'absolute',
+                    top: 8,
+                    right: 8,
+                    zIndex: 10,
+                    padding: '3px 8px',
+                    fontSize: 10,
+                    borderRadius: 999,
+                  }}
+                  onClick={resetMyZoom}
+                >
+                  {myZoom.toFixed(1)}x ↺
+                </button>
               )}
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  height: '100%',
+                  transform: `translate(${myPan.x}px, ${myPan.y}px) scale(${myZoom})`,
+                  transformOrigin: 'center center',
+                  willChange: 'transform',
+                }}
+              >
+                {renderMyVideo()}
+                {sourceType === 'local' && showSkeleton && scoreSummary && hasSkeletonData && (
+                  <SkeletonOverlay
+                    timeline={scoreSummary.timeline}
+                    role="my"
+                    currentTime={currentTime}
+                    mirrored={mirrorMy}
+                    videoEl={myVideoEl.current}
+                  />
+                )}
+              </div>
             </div>
           </div>
         )}

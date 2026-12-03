@@ -546,10 +546,10 @@ body,
 }
 
 .countdown-number {
-  font-size: 96px;
+  font-size: 132px;
   font-weight: 900;
   color: #fff;
-  text-shadow: 0 6px 24px rgba(255, 107, 74, 0.8);
+  text-shadow: 0 8px 32px rgba(236, 109, 156, 0.9);
   line-height: 1;
 }
 
