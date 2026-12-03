@@ -30,9 +30,10 @@ export function SynchroMeter({
 }: SynchroMeterProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const isProgrammaticScrollRef = useRef(false)
-  const userScrollTimerRef = useRef<number | null>(null)
-  const isUserScrollingRef = useRef(false)
+  // ユーザーが実際に指・マウス・ホイールで操作している間だけ true にする（iOS Safari 遅延scroll誤爆を完全防止）
+  const userInteractingRef = useRef(false)
+  const interactionEndTimerRef = useRef<number | null>(null)
+  const lastSeekSentRef = useRef<number>(-1)
   const [viewportWidth, setViewportWidth] = useState(340)
 
   const timeline = summary.timeline
@@ -56,13 +57,20 @@ export function SynchroMeter({
     return () => ro.disconnect()
   }, [])
 
-  // 時間(秒) -> スクロールX位置(plot内オフセット: 0 ~ plotSpanPx)
+  useEffect(() => {
+    return () => {
+      if (interactionEndTimerRef.current !== null) {
+        window.clearTimeout(interactionEndTimerRef.current)
+      }
+    }
+  }, [])
+
+  // 時間(秒) -> スクロールX位置(0 ~ plotSpanPx)
   const timeToPlotX = useCallback(
     (t: number): number => {
       if (totalBeats <= 1) return 0
       if (t <= firstBeatTime) return 0
       if (t >= lastBeatTime) return plotSpanPx
-      // タイムライン配列上で線形補間
       for (let i = 0; i < totalBeats - 1; i++) {
         const t0 = timeline[i].time
         const t1 = timeline[i + 1].time
@@ -91,36 +99,48 @@ export function SynchroMeter({
     [firstBeatTime, plotSpanPx, timeline, totalBeats]
   )
 
-  // 再生位置に合わせて横スクロールを自動追従
+  // 再生位置に合わせて横スクロールを自動追従（ユーザー操作中は触らない）
   useEffect(() => {
     const el = scrollerRef.current
-    if (!el || isUserScrollingRef.current) return
+    if (!el || userInteractingRef.current) return
     const targetScrollLeft = timeToPlotX(currentTime)
     if (Math.abs(el.scrollLeft - targetScrollLeft) > 1.5) {
-      isProgrammaticScrollRef.current = true
       el.scrollLeft = targetScrollLeft
-      requestAnimationFrame(() => {
-        isProgrammaticScrollRef.current = false
-      })
     }
   }, [currentTime, timeToPlotX, isPlaying])
 
-  // ユーザーの横スクロールに合わせて両方の映像を頭出し
+  const markUserInteractionStart = () => {
+    userInteractingRef.current = true
+    if (interactionEndTimerRef.current !== null) {
+      window.clearTimeout(interactionEndTimerRef.current)
+      interactionEndTimerRef.current = null
+    }
+  }
+
+  const scheduleUserInteractionEnd = (delayMs = 260) => {
+    if (interactionEndTimerRef.current !== null) {
+      window.clearTimeout(interactionEndTimerRef.current)
+    }
+    interactionEndTimerRef.current = window.setTimeout(() => {
+      userInteractingRef.current = false
+      interactionEndTimerRef.current = null
+    }, delayMs)
+  }
+
+  // ユーザーが実際に操作しているときだけ映像を頭出しする
   const handleScroll = () => {
-    if (isProgrammaticScrollRef.current) return
+    if (!userInteractingRef.current) return
     const el = scrollerRef.current
     if (!el) return
 
-    isUserScrollingRef.current = true
-    if (userScrollTimerRef.current !== null) {
-      window.clearTimeout(userScrollTimerRef.current)
-    }
-    userScrollTimerRef.current = window.setTimeout(() => {
-      isUserScrollingRef.current = false
-    }, 150)
+    // 慣性スクロールが落ち着くまで操作中フラグを延長
+    scheduleUserInteractionEnd(220)
 
     const targetSec = plotXToTime(el.scrollLeft)
-    onSeek(targetSec)
+    if (Math.abs(targetSec - lastSeekSentRef.current) >= 0.03) {
+      lastSeekSentRef.current = targetSec
+      onSeek(targetSec)
+    }
   }
 
   // 現在ビートのインデックスとスコアを算出
@@ -143,7 +163,7 @@ export function SynchroMeter({
     Math.abs(loopA - summary.weakRange.startTime) < 0.3 &&
     Math.abs(loopB - summary.weakRange.endTime) < 0.3
 
-  // Canvas 描画（パターンA：全体波形＋再生済み濃いピンク塗りつぶし）
+  // Canvas 描画はデータ・幅・ループ変更時の1回だけ（再生中の再描画コスト完全ゼロ！）
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
@@ -185,7 +205,7 @@ export function SynchroMeter({
     if (loopA !== null && loopB !== null && loopB > loopA) {
       const lx1 = halfPad + timeToPlotX(loopA)
       const lx2 = halfPad + timeToPlotX(loopB)
-      ctx.fillStyle = 'rgba(236, 109, 156, 0.2)'
+      ctx.fillStyle = 'rgba(236, 109, 156, 0.24)'
       ctx.fillRect(lx1, padT, lx2 - lx1, plotH)
     }
 
@@ -209,8 +229,12 @@ export function SynchroMeter({
       ctx.fillText(String(cNum), x, CANVAS_HEIGHT - 5)
     }
 
-    // 全体波形（淡いピンク）
+    // ピンクのエリア波形（全体）
     if (totalBeats >= 2) {
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH)
+      grad.addColorStop(0, 'rgba(236, 109, 156, 0.65)')
+      grad.addColorStop(1, 'rgba(236, 109, 156, 0.08)')
+
       ctx.beginPath()
       ctx.moveTo(xForIdx(0), padT + plotH)
       for (let i = 0; i < totalBeats; i++) {
@@ -218,7 +242,7 @@ export function SynchroMeter({
       }
       ctx.lineTo(xForIdx(totalBeats - 1), padT + plotH)
       ctx.closePath()
-      ctx.fillStyle = 'rgba(244, 114, 182, 0.18)'
+      ctx.fillStyle = grad
       ctx.fill()
 
       ctx.beginPath()
@@ -228,44 +252,6 @@ export function SynchroMeter({
         if (i === 0) ctx.moveTo(x, y)
         else ctx.lineTo(x, y)
       }
-      ctx.strokeStyle = 'rgba(244, 114, 182, 0.5)'
-      ctx.lineWidth = 2
-      ctx.stroke()
-
-      // 再生済みエリア（濃いピンク面積塗りつぶし）
-      const headPlotX = timeToPlotX(currentTime)
-      const headX = halfPad + headPlotX
-      const beatFloat = headPlotX / BEAT_WIDTH_PX
-      const baseIdx = Math.min(totalBeats - 2, Math.max(0, Math.floor(beatFloat)))
-      const frac = Math.max(0, Math.min(1, beatFloat - baseIdx))
-      const interpScore =
-        timeline[baseIdx].similarity * (1 - frac) +
-        timeline[baseIdx + 1].similarity * frac
-      const headY = yForScore(interpScore)
-
-      const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH)
-      grad.addColorStop(0, 'rgba(236, 109, 156, 0.72)')
-      grad.addColorStop(1, 'rgba(236, 109, 156, 0.1)')
-
-      ctx.beginPath()
-      ctx.moveTo(xForIdx(0), padT + plotH)
-      for (let i = 0; i <= baseIdx; i++) {
-        ctx.lineTo(xForIdx(i), yForScore(timeline[i].similarity))
-      }
-      ctx.lineTo(headX, headY)
-      ctx.lineTo(headX, padT + plotH)
-      ctx.closePath()
-      ctx.fillStyle = grad
-      ctx.fill()
-
-      ctx.beginPath()
-      for (let i = 0; i <= baseIdx; i++) {
-        const x = xForIdx(i)
-        const y = yForScore(timeline[i].similarity)
-        if (i === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      }
-      ctx.lineTo(headX, headY)
       ctx.strokeStyle = '#F472B6'
       ctx.lineWidth = 2.5
       ctx.stroke()
@@ -276,14 +262,13 @@ export function SynchroMeter({
           if (timeline[i]) {
             ctx.fillStyle = '#FBBF24'
             ctx.beginPath()
-            ctx.arc(xForIdx(i), yForScore(timeline[i].similarity), 3.2, 0, Math.PI * 2)
+            ctx.arc(xForIdx(i), yForScore(timeline[i].similarity), 3.4, 0, Math.PI * 2)
             ctx.fill()
           }
         }
       }
     }
   }, [
-    currentTime,
     halfPad,
     loopA,
     loopB,
@@ -391,12 +376,23 @@ export function SynchroMeter({
         </div>
 
         <div className="synchro-track-wrap">
+          {/* 右半分（未再生エリア）をうっすら暗くすることで、再生済みエリアの濃いピンクをゼロ負荷で表現 */}
+          <div className="synchro-future-veil" />
           {/* 中央固定の再生ヘッドライン */}
           <div className="synchro-center-head" />
 
           <div
             ref={scrollerRef}
             className="synchro-scroller"
+            onTouchStart={markUserInteractionStart}
+            onTouchEnd={() => scheduleUserInteractionEnd(300)}
+            onTouchCancel={() => scheduleUserInteractionEnd(200)}
+            onPointerDown={markUserInteractionStart}
+            onPointerUp={() => scheduleUserInteractionEnd(250)}
+            onWheel={() => {
+              markUserInteractionStart()
+              scheduleUserInteractionEnd(250)
+            }}
             onScroll={handleScroll}
           >
             <canvas

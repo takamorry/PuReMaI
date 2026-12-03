@@ -690,6 +690,17 @@ body,
   pointer-events: none;
 }
 
+.synchro-future-veil {
+  position: absolute;
+  top: 0;
+  bottom: 20px;
+  left: 50%;
+  right: 0;
+  background: rgba(2, 6, 23, 0.48);
+  z-index: 5;
+  pointer-events: none;
+}
+
 .synchro-center-head::before {
   content: '';
   position: absolute;

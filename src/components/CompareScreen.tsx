@@ -275,15 +275,16 @@ export function CompareScreen({
     }
   }, [currentTime, duration, isPlaying, loopA, recordedRate, seekBoth, sourceType])
 
-  // 再生ループ監視 & 同期ドリフト補正
+  // 再生ループ監視 & 同期ドリフト補正（currentTimeを依存配列から外し、毎フレームの再生成を防止）
   useEffect(() => {
     if (!isPlaying) return
     let rafId = 0
-    const tick = () => {
+    let lastUiUpdate = 0
+    const tick = (now: number) => {
       const rv = refVideoEl.current
       const mv = myVideoEl.current
 
-      let t = currentTime
+      let t = 0
       if (sourceType === 'local' && rv) {
         t = rv.currentTime
       } else if (sourceType === 'youtube' && ytRef.current?.isReady()) {
@@ -291,7 +292,12 @@ export function CompareScreen({
       } else if (sourceType === 'tiktok' && mv) {
         t = mv.currentTime
       }
-      setCurrentTime(t)
+
+      // UI state 更新は最大 20fps に間引いて iOS Safari の描画負荷を最小化
+      if (now - lastUiUpdate >= 50) {
+        lastUiUpdate = now
+        setCurrentTime(t)
+      }
 
       if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
         seekBoth(loopA)
@@ -299,7 +305,7 @@ export function CompareScreen({
       } else if (sourceType !== 'tiktok' && mv && !mv.ended) {
         const expectedMy = t / recordedRate
         if (
-          Math.abs(mv.currentTime - expectedMy) > 0.28 &&
+          Math.abs(mv.currentTime - expectedMy) > 0.35 &&
           expectedMy < (mv.duration || Infinity)
         ) {
           mv.currentTime = expectedMy
@@ -310,7 +316,7 @@ export function CompareScreen({
     }
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [currentTime, isPlaying, loopA, loopB, recordedRate, seekBoth, sourceType])
+  }, [isPlaying, loopA, loopB, recordedRate, seekBoth, sourceType])
 
   const handleLayoutChange = (next: CompareLayoutMode) => {
     if (next === 'overlay' && sourceType !== 'local') return
