@@ -1,0 +1,682 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  Activity,
+  ArrowLeft,
+  Columns2,
+  FlipHorizontal2,
+  Layers,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  Rows2,
+  Video,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import type {
+  ChildProfile,
+  CompareLayoutMode,
+  PlaybackSpeed,
+  PracticeRecording,
+  ReferenceVideo,
+} from '../types'
+import { getMediaBlob } from '../storage/db'
+import { formatTimePrecise } from '../utils/video'
+import { getSourceType } from '../utils/externalVideo'
+import { YouTubePlayer, type YouTubePlayerHandle } from './YouTubePlayer'
+import { TikTokPlayer, type TikTokPlayerHandle } from './TikTokPlayer'
+
+const SPEEDS: PlaybackSpeed[] = [0.5, 0.7, 1.0]
+
+interface CompareScreenProps {
+  activeChild: ChildProfile
+  reference: ReferenceVideo
+  recording: PracticeRecording
+  onBack: () => void
+  onRetryRecord: () => void
+}
+
+export function CompareScreen({
+  activeChild,
+  reference,
+  recording,
+  onBack,
+  onRetryRecord,
+}: CompareScreenProps) {
+  const sourceType = getSourceType(reference.sourceType)
+  const refVideoEl = useRef<HTMLVideoElement | null>(null)
+  const ytRef = useRef<YouTubePlayerHandle | null>(null)
+  const ttRef = useRef<TikTokPlayerHandle | null>(null)
+  const myVideoEl = useRef<HTMLVideoElement | null>(null)
+
+  const [refUrl, setRefUrl] = useState<string | null>(null)
+  const [myUrl, setMyUrl] = useState<string | null>(null)
+
+  const [layout, setLayout] = useState<CompareLayoutMode>('side-by-side')
+  const [overlayOpacity, setOverlayOpacity] = useState(0.55)
+  const [speed, setSpeed] = useState<PlaybackSpeed>(1.0)
+  const [mirrorRef, setMirrorRef] = useState(false)
+  const [mirrorMy, setMirrorMy] = useState(recording.mirrored)
+  const [mutedRef, setMutedRef] = useState(false)
+
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(
+    reference.duration || recording.duration || 0
+  )
+
+  const [loopA, setLoopA] = useState<number | null>(null)
+  const [loopB, setLoopB] = useState<number | null>(null)
+
+  const recordedRate = recording.playbackRate || 1.0
+  const effectiveSpeed = sourceType === 'youtube' && speed === 0.7 ? 0.75 : speed
+
+  // 動画Blobをロード
+  useEffect(() => {
+    let active = true
+    let u1: string | null = null
+    let u2: string | null = null
+
+    const tasks: Promise<Blob | undefined>[] = [
+      sourceType === 'local' ? getMediaBlob(reference.id) : Promise.resolve(undefined),
+      getMediaBlob(recording.id),
+    ]
+
+    void Promise.all(tasks).then(([b1, b2]) => {
+      if (!active) return
+      if (b1) {
+        u1 = URL.createObjectURL(b1)
+        setRefUrl(u1)
+      }
+      if (b2) {
+        u2 = URL.createObjectURL(b2)
+        setMyUrl(u2)
+      }
+    })
+    return () => {
+      active = false
+      if (u1) URL.revokeObjectURL(u1)
+      if (u2) URL.revokeObjectURL(u2)
+    }
+  }, [reference.id, recording.id, sourceType])
+
+  // 再生速度（音程維持）の同期反映
+  useEffect(() => {
+    const rv = refVideoEl.current
+    const mv = myVideoEl.current
+    if (sourceType === 'local' && rv) {
+      rv.playbackRate = speed
+      const anyRv = rv as HTMLVideoElement & {
+        preservesPitch?: boolean
+        webkitPreservesPitch?: boolean
+      }
+      if ('preservesPitch' in anyRv) anyRv.preservesPitch = true
+      if ('webkitPreservesPitch' in anyRv) anyRv.webkitPreservesPitch = true
+    } else if (sourceType === 'youtube') {
+      ytRef.current?.setPlaybackRate(speed)
+    }
+    if (mv) {
+      mv.playbackRate = Math.min(4, Math.max(0.25, effectiveSpeed / recordedRate))
+    }
+  }, [speed, effectiveSpeed, recordedRate, refUrl, myUrl, layout, sourceType])
+
+  const seekBoth = useCallback(
+    (refSec: number) => {
+      const rv = refVideoEl.current
+      const mv = myVideoEl.current
+      const clamped = Math.max(0, Math.min(refSec, duration || refSec))
+
+      if (sourceType === 'local' && rv) {
+        rv.currentTime = clamped
+      } else if (sourceType === 'youtube') {
+        ytRef.current?.seekTo(clamped)
+      } else if (sourceType === 'tiktok') {
+        ttRef.current?.seekTo(clamped)
+      }
+
+      if (mv) {
+        const mapped = sourceType === 'tiktok' ? clamped : clamped / recordedRate
+        const mvMax =
+          Number.isFinite(mv.duration) && mv.duration > 0 ? mv.duration : mapped
+        mv.currentTime = Math.min(mapped, Math.max(0, mvMax - 0.05))
+      }
+      setCurrentTime(clamped)
+    },
+    [duration, recordedRate, sourceType]
+  )
+
+  const togglePlay = useCallback(() => {
+    const rv = refVideoEl.current
+    const mv = myVideoEl.current
+    if (!mv) return
+
+    if (isPlaying) {
+      if (sourceType === 'local') rv?.pause()
+      if (sourceType === 'youtube') ytRef.current?.pause()
+      if (sourceType === 'tiktok') ttRef.current?.pause()
+      mv.pause()
+      setIsPlaying(false)
+      return
+    }
+
+    if (sourceType === 'local' && rv) {
+      if (duration > 0 && rv.currentTime >= duration - 0.15) {
+        seekBoth(loopA ?? 0)
+      } else {
+        const expectedMy = rv.currentTime / recordedRate
+        if (Math.abs(mv.currentTime - expectedMy) > 0.12) {
+          mv.currentTime = Math.min(expectedMy, mv.duration || expectedMy)
+        }
+      }
+      void rv.play()
+      void mv.play().catch(() => {})
+      setIsPlaying(true)
+    } else if (sourceType === 'youtube') {
+      const ytTime = ytRef.current?.getCurrentTime() ?? currentTime
+      if (duration > 0 && ytTime >= duration - 0.25) {
+        seekBoth(loopA ?? 0)
+      } else {
+        const expectedMy = ytTime / recordedRate
+        if (Math.abs(mv.currentTime - expectedMy) > 0.15) {
+          mv.currentTime = Math.min(expectedMy, mv.duration || expectedMy)
+        }
+      }
+      ytRef.current?.play()
+      void mv.play().catch(() => {})
+      setIsPlaying(true)
+    } else {
+      // TikTok: お手本と自分の動画を同時再生
+      if (duration > 0 && mv.currentTime >= duration - 0.15) {
+        seekBoth(loopA ?? 0)
+      } else if (mv.currentTime > 0.2) {
+        ttRef.current?.seekTo(mv.currentTime)
+      }
+      ttRef.current?.play()
+      void mv.play().catch(() => {})
+      setIsPlaying(true)
+    }
+  }, [currentTime, duration, isPlaying, loopA, recordedRate, seekBoth, sourceType])
+
+  // 再生ループ監視 & 同期ドリフト補正
+  useEffect(() => {
+    if (!isPlaying) return
+    let rafId = 0
+    const tick = () => {
+      const rv = refVideoEl.current
+      const mv = myVideoEl.current
+
+      let t = currentTime
+      if (sourceType === 'local' && rv) {
+        t = rv.currentTime
+      } else if (sourceType === 'youtube' && ytRef.current?.isReady()) {
+        t = ytRef.current.getCurrentTime()
+      } else if (sourceType === 'tiktok' && mv) {
+        t = mv.currentTime
+      }
+      setCurrentTime(t)
+
+      if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
+        seekBoth(loopA)
+        if (mv && mv.paused) void mv.play().catch(() => {})
+      } else if (sourceType !== 'tiktok' && mv && !mv.ended) {
+        const expectedMy = t / recordedRate
+        if (
+          Math.abs(mv.currentTime - expectedMy) > 0.28 &&
+          expectedMy < (mv.duration || Infinity)
+        ) {
+          mv.currentTime = expectedMy
+        }
+      }
+
+      rafId = requestAnimationFrame(tick)
+    }
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [currentTime, isPlaying, loopA, loopB, recordedRate, seekBoth, sourceType])
+
+  const handleLayoutChange = (next: CompareLayoutMode) => {
+    if (next === 'overlay' && sourceType !== 'local') return
+    if (isPlaying) {
+      if (sourceType === 'local') refVideoEl.current?.pause()
+      if (sourceType === 'youtube') ytRef.current?.pause()
+      if (sourceType === 'tiktok') ttRef.current?.pause()
+      myVideoEl.current?.pause()
+      setIsPlaying(false)
+    }
+    setLayout(next)
+  }
+
+  const handleSetLoopA = () => {
+    setLoopA(currentTime)
+    if (loopB !== null && loopB <= currentTime) {
+      setLoopB(null)
+    }
+  }
+
+  const handleSetLoopB = () => {
+    if (loopA === null) {
+      setLoopA(0)
+      setLoopB(currentTime)
+    } else if (currentTime > loopA + 0.3) {
+      setLoopB(currentTime)
+    }
+  }
+
+  const handleClearLoop = () => {
+    setLoopA(null)
+    setLoopB(null)
+  }
+
+  const renderRefPane = () => {
+    if (sourceType === 'youtube' && reference.externalVideoId) {
+      return (
+        <YouTubePlayer
+          ref={ytRef}
+          videoId={reference.externalVideoId}
+          playbackRate={speed}
+          onReady={(d) => {
+            if (d > 0) setDuration(d)
+          }}
+          onStateChange={(state) => {
+            if (state === 'ended') {
+              if (loopA !== null && loopB !== null) {
+                seekBoth(loopA)
+                ytRef.current?.play()
+                void myVideoEl.current?.play().catch(() => {})
+              } else {
+                myVideoEl.current?.pause()
+                setIsPlaying(false)
+              }
+            }
+          }}
+        />
+      )
+    }
+
+    if (sourceType === 'tiktok' && reference.externalVideoId) {
+      return (
+        <TikTokPlayer
+          ref={ttRef}
+          videoId={reference.externalVideoId}
+          muted={mutedRef}
+          onAutoMuted={() => setMutedRef(true)}
+          onTimeUpdate={(_, d) => {
+            if (d > 0 && duration === 0) setDuration(d)
+          }}
+          onStateChange={(state) => {
+            const mv = myVideoEl.current
+            if (state === 'playing') {
+              // TikTok側を直接タップして再生したときも、自分の動画を自動で同時スタート
+              if (mv && mv.paused) {
+                const ttSec = ttRef.current?.getCurrentTime() ?? 0
+                if (Math.abs(mv.currentTime - ttSec) > 0.35 && ttSec < (mv.duration || Infinity)) {
+                  mv.currentTime = ttSec
+                }
+                void mv.play().catch(() => {})
+              }
+              setIsPlaying(true)
+            } else if (state === 'paused') {
+              if (mv && !mv.paused) {
+                mv.pause()
+              }
+              setIsPlaying(false)
+            } else if (state === 'ended') {
+              if (loopA !== null && loopB !== null) {
+                seekBoth(loopA)
+                ttRef.current?.play()
+                void mv?.play().catch(() => {})
+              } else {
+                mv?.pause()
+                setIsPlaying(false)
+              }
+            }
+          }}
+        />
+      )
+    }
+
+    return (
+      <video
+        ref={refVideoEl}
+        src={refUrl ?? undefined}
+        playsInline
+        className={mirrorRef ? 'mirrored' : undefined}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration
+          if (Number.isFinite(d) && d > 0) setDuration(d)
+        }}
+        onEnded={() => {
+          if (loopA !== null && loopB !== null) {
+            seekBoth(loopA)
+            void refVideoEl.current?.play()
+            void myVideoEl.current?.play().catch(() => {})
+          } else {
+            myVideoEl.current?.pause()
+            setIsPlaying(false)
+          }
+        }}
+      />
+    )
+  }
+
+  const renderMyVideo = (extraStyle?: React.CSSProperties) => (
+    <video
+      ref={myVideoEl}
+      src={myUrl ?? undefined}
+      playsInline
+      muted
+      className={mirrorMy ? 'mirrored' : undefined}
+      style={extraStyle}
+      onLoadedMetadata={(e) => {
+        if (sourceType === 'tiktok') {
+          const d = e.currentTarget.duration
+          if (Number.isFinite(d) && d > 0) setDuration(d)
+        }
+      }}
+      onEnded={() => {
+        if (sourceType === 'tiktok') {
+          if (loopA !== null && loopB !== null) {
+            seekBoth(loopA)
+            ttRef.current?.play()
+            void myVideoEl.current?.play().catch(() => {})
+          } else {
+            ttRef.current?.pause()
+            setIsPlaying(false)
+          }
+        }
+      }}
+    />
+  )
+
+  return (
+    <>
+      <header className="app-header dark">
+        <button className="btn btn-ghost" onClick={onBack}>
+          <ArrowLeft size={20} />
+          <span>もどる</span>
+        </button>
+        <div
+          style={{
+            fontWeight: 800,
+            fontSize: 14,
+            maxWidth: 165,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          並べてチェック
+        </div>
+        <button
+          className="btn btn-dark"
+          style={{ padding: '6px 10px', fontSize: 12 }}
+          onClick={onRetryRecord}
+        >
+          <Video size={14} />
+          撮り直す
+        </button>
+      </header>
+
+      {/* ビデオ比較ステージ */}
+      <div className="stage-container">
+        {layout === 'overlay' && sourceType === 'local' ? (
+          <div className="video-overlay-box">
+            <div className="video-pane" style={{ position: 'absolute', inset: 0 }}>
+              <span className="pane-tag">重ね表示（お手本＋{activeChild.name}）</span>
+              {renderRefPane()}
+            </div>
+            <div
+              className="video-pane"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'transparent',
+                pointerEvents: 'none',
+              }}
+            >
+              {renderMyVideo({ opacity: overlayOpacity })}
+            </div>
+          </div>
+        ) : (
+          <div
+            className={
+              layout === 'side-by-side' ? 'video-split-side' : 'video-split-stacked'
+            }
+          >
+            <div className="video-pane">
+              <span className="pane-tag">
+                お手本
+                {sourceType === 'youtube'
+                  ? '（YouTube）'
+                  : sourceType === 'tiktok'
+                    ? '（TikTok）'
+                    : ''}
+              </span>
+              {renderRefPane()}
+            </div>
+            <div className="video-pane">
+              <span className="pane-tag" style={{ background: 'rgba(236,109,156,0.9)' }}>
+                {activeChild.name}
+              </span>
+              {renderMyVideo()}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 操作ドック */}
+      <div className="control-dock">
+        {/* Step 2 予約枠：内蔵AI 時系列一致度グラフ */}
+        <div className="ai-placeholder-banner">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Activity size={15} color="#818CF8" />
+            <span>
+              {sourceType === 'local' ? (
+                <>
+                  <strong>Step 2 予定：</strong>内蔵AI ダンス一致度グラフ＆面積スコア
+                </>
+              ) : sourceType === 'tiktok' ? (
+                <>
+                  TikTok画面の ▶ を押すと自分の動画も自動で同時再生されます
+                </>
+              ) : (
+                <>
+                  公式埋め込み再生中（AIスコアは手元のMP4動画に対応）
+                </>
+              )}
+            </span>
+          </div>
+          <span
+            style={{
+              background: 'rgba(129, 140, 248, 0.25)',
+              padding: '2px 7px',
+              borderRadius: 999,
+              fontWeight: 700,
+              fontSize: 10,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {sourceType === 'local' ? 'オンデバイスAI' : sourceType.toUpperCase()}
+          </span>
+        </div>
+
+        {/* シークバー */}
+        <div>
+          <input
+            className="seek-slider"
+            type="range"
+            min={0}
+            max={duration || 1}
+            step={0.05}
+            value={Math.min(currentTime, duration || 1)}
+            onChange={(e) => seekBoth(Number(e.target.value))}
+          />
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: 11,
+              color: '#94A3B8',
+              marginTop: 2,
+            }}
+          >
+            <span>{formatTimePrecise(currentTime)}</span>
+            {loopA !== null && (
+              <span style={{ color: '#F472B6', fontWeight: 700 }}>
+                ループ: {formatTimePrecise(loopA)} 〜{' '}
+                {loopB !== null ? formatTimePrecise(loopB) : '未設定'}
+              </span>
+            )}
+            <span>{formatTimePrecise(duration)}</span>
+          </div>
+        </div>
+
+        {/* 重ね表示時の透過スライダー */}
+        {layout === 'overlay' && sourceType === 'local' && (
+          <div className="control-row" style={{ fontSize: 11, color: '#CBD5E1' }}>
+            <span>お手本</span>
+            <input
+              type="range"
+              min={0.1}
+              max={0.9}
+              step={0.05}
+              value={overlayOpacity}
+              onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+              style={{ flex: 1, accentColor: '#EC6D9C' }}
+            />
+            <span>じぶん ({Math.round(overlayOpacity * 100)}%)</span>
+          </div>
+        )}
+
+        {/* 再生・先頭戻し・レイアウト切替 */}
+        <div className="control-row">
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              className="btn btn-dark"
+              style={{ padding: '10px 12px' }}
+              onClick={() => seekBoth(loopA ?? 0)}
+              title="はじめに戻る"
+            >
+              <RotateCcw size={16} />
+            </button>
+            <button
+              className="btn btn-primary"
+              style={{ minWidth: 96 }}
+              onClick={togglePlay}
+            >
+              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
+              {isPlaying ? '一時停止' : '同時再生'}
+            </button>
+            {sourceType === 'tiktok' && (
+              <button
+                className={`btn btn-dark ${mutedRef ? '' : 'active'}`}
+                style={{ padding: '10px 10px' }}
+                onClick={() => setMutedRef((m) => !m)}
+                title={mutedRef ? '音声をONにする' : 'ミュートにする'}
+              >
+                {mutedRef ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
+            )}
+          </div>
+
+          <div className="pill-group" role="group" aria-label="比較レイアウト">
+            <button
+              className={`pill-btn ${layout === 'side-by-side' ? 'active' : ''}`}
+              onClick={() => handleLayoutChange('side-by-side')}
+              title="左右並び"
+            >
+              <Columns2 size={15} />
+            </button>
+            <button
+              className={`pill-btn ${layout === 'stacked' ? 'active' : ''}`}
+              onClick={() => handleLayoutChange('stacked')}
+              title="上下並び"
+            >
+              <Rows2 size={15} />
+            </button>
+            {sourceType === 'local' && (
+              <button
+                className={`pill-btn ${layout === 'overlay' ? 'active' : ''}`}
+                onClick={() => handleLayoutChange('overlay')}
+                title="重ね表示"
+              >
+                <Layers size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 速度・A-Bループ・左右反転 */}
+        <div className="control-row" style={{ flexWrap: 'wrap' }}>
+          <div className="pill-group" role="group" aria-label="再生速度">
+            {SPEEDS.map((s) => (
+              <button
+                key={s}
+                className={`pill-btn ${speed === s ? 'active' : ''}`}
+                onClick={() => setSpeed(s)}
+              >
+                {s === 1.0
+                  ? '1.0x'
+                  : sourceType === 'youtube' && s === 0.7
+                    ? '0.75x'
+                    : `${s}x`}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              className={`btn btn-dark ${loopA !== null ? 'active' : ''}`}
+              style={{ padding: '6px 9px', fontSize: 11 }}
+              onClick={handleSetLoopA}
+            >
+              A点
+            </button>
+            <button
+              className={`btn btn-dark ${loopB !== null ? 'active' : ''}`}
+              style={{ padding: '6px 9px', fontSize: 11 }}
+              onClick={handleSetLoopB}
+            >
+              B点
+            </button>
+            {(loopA !== null || loopB !== null) && (
+              <button
+                className="btn btn-dark"
+                style={{ padding: '6px 8px', fontSize: 11 }}
+                onClick={handleClearLoop}
+                title="ループ解除"
+              >
+                <Repeat size={13} />
+                解除
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 4 }}>
+            {sourceType === 'local' && (
+              <button
+                className={`btn btn-dark ${mirrorRef ? 'active' : ''}`}
+                style={{ padding: '6px 8px', fontSize: 11 }}
+                onClick={() => setMirrorRef((v) => !v)}
+                title="お手本を左右反転"
+              >
+                <FlipHorizontal2 size={13} />
+                本
+              </button>
+            )}
+            <button
+              className={`btn btn-dark ${mirrorMy ? 'active' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 11 }}
+              onClick={() => setMirrorMy((v) => !v)}
+              title="自分を左右反転"
+            >
+              <FlipHorizontal2 size={13} />
+              自
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
