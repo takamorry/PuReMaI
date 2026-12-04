@@ -88,7 +88,10 @@ export function CompareScreen({
     reference.countOriginBeat ?? recording.scoreSummary?.countOriginBeat ?? 0
   )
 
-  // 自分の動画のピンチズーム＆位置微調整（0.6x 〜 3.0x）
+  // 自分の動画の実アスペクト比（ピンチ縮小時に左右の映像が黒切れせず見えるようにするため）
+  const [myAspectRatio, setMyAspectRatio] = useState<number>(9 / 16)
+
+  // 自分の動画のピンチズーム＆位置微調整（0.5x 〜 3.0x）
   const [myZoom, setMyZoom] = useState(1.0)
   const [myPan, setMyPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
   const pinchStartDistRef = useRef<number | null>(null)
@@ -135,7 +138,7 @@ export function CompareScreen({
       const dy = e.touches[0].clientY - e.touches[1].clientY
       const dist = Math.hypot(dx, dy)
       const ratio = dist / Math.max(10, pinchStartDistRef.current)
-      const nextZoom = Math.max(0.6, Math.min(3.0, pinchStartZoomRef.current * ratio))
+      const nextZoom = Math.max(0.5, Math.min(3.0, pinchStartZoomRef.current * ratio))
       setMyZoom(Number(nextZoom.toFixed(2)))
     } else if (e.touches.length === 1 && dragStartRef.current) {
       const dx = e.touches[0].clientX - dragStartRef.current.x
@@ -160,7 +163,7 @@ export function CompareScreen({
   const handleMyWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault()
     const delta = -e.deltaY * 0.0015
-    setMyZoom((prev) => Number(Math.max(0.6, Math.min(3.0, prev + delta)).toFixed(2)))
+    setMyZoom((prev) => Number(Math.max(0.5, Math.min(3.0, prev + delta)).toFixed(2)))
   }
 
   const [isPlaying, setIsPlaying] = useState(false)
@@ -582,10 +585,19 @@ export function CompareScreen({
       playsInline
       muted
       className={mirrorMy ? 'mirrored' : undefined}
-      style={extraStyle}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'fill',
+        ...extraStyle,
+      }}
       onLoadedMetadata={(e) => {
+        const v = e.currentTarget
+        if (v.videoWidth > 0 && v.videoHeight > 0) {
+          setMyAspectRatio(v.videoWidth / v.videoHeight)
+        }
         if (sourceType === 'tiktok') {
-          const d = e.currentTarget.duration
+          const d = v.duration
           if (Number.isFinite(d) && d > 0) setDuration(d)
         }
       }}
@@ -657,8 +669,9 @@ export function CompareScreen({
               <div
                 style={{
                   position: 'relative',
-                  width: '100%',
                   height: '100%',
+                  aspectRatio: `${myAspectRatio}`,
+                  flexShrink: 0,
                   transform: `translate(${myPan.x}px, ${myPan.y}px) scale(${myZoom})`,
                   transformOrigin: 'center center',
                   willChange: 'transform',
@@ -687,11 +700,41 @@ export function CompareScreen({
                     fontSize: 10,
                     borderRadius: 999,
                   }}
+                  onTouchStart={(e) => e.stopPropagation()}
                   onClick={resetMyZoom}
                 >
                   {myZoom.toFixed(1)}x ↺
                 </button>
               )}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: 8,
+                  transform: 'translateX(-50%)',
+                  zIndex: 10,
+                  display: 'flex',
+                  gap: 8,
+                }}
+                onTouchStart={(e) => e.stopPropagation()}
+              >
+                <button
+                  className={`pane-flip-btn ${mirrorRef ? 'active' : ''}`}
+                  style={{ position: 'static', transform: 'none' }}
+                  onClick={() => setMirrorRef((v) => !v)}
+                  aria-label="お手本を左右反転"
+                >
+                  <FlipHorizontal2 size={15} />
+                </button>
+                <button
+                  className={`pane-flip-btn ${mirrorMy ? 'active' : ''}`}
+                  style={{ position: 'static', transform: 'none' }}
+                  onClick={() => setMirrorMy((v) => !v)}
+                  aria-label="自分を左右反転"
+                >
+                  <FlipHorizontal2 size={15} />
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -719,6 +762,15 @@ export function CompareScreen({
                   videoEl={refVideoEl.current}
                 />
               )}
+              {sourceType === 'local' && (
+                <button
+                  className={`pane-flip-btn ${mirrorRef ? 'active' : ''}`}
+                  onClick={() => setMirrorRef((v) => !v)}
+                  aria-label="お手本を左右反転"
+                >
+                  <FlipHorizontal2 size={15} />
+                </button>
+              )}
             </div>
             <div
               className="video-pane"
@@ -743,6 +795,7 @@ export function CompareScreen({
                     fontSize: 10,
                     borderRadius: 999,
                   }}
+                  onTouchStart={(e) => e.stopPropagation()}
                   onClick={resetMyZoom}
                 >
                   {myZoom.toFixed(1)}x ↺
@@ -751,8 +804,9 @@ export function CompareScreen({
               <div
                 style={{
                   position: 'relative',
-                  width: '100%',
                   height: '100%',
+                  aspectRatio: `${myAspectRatio}`,
+                  flexShrink: 0,
                   transform: `translate(${myPan.x}px, ${myPan.y}px) scale(${myZoom})`,
                   transformOrigin: 'center center',
                   willChange: 'transform',
@@ -769,6 +823,14 @@ export function CompareScreen({
                   />
                 )}
               </div>
+              <button
+                className={`pane-flip-btn ${mirrorMy ? 'active' : ''}`}
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={() => setMirrorMy((v) => !v)}
+                aria-label="自分を左右反転"
+              >
+                <FlipHorizontal2 size={15} />
+              </button>
             </div>
           </div>
         )}
@@ -1006,39 +1068,17 @@ export function CompareScreen({
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 4 }}>
-            {sourceType === 'local' && (
-              <button
-                className={`btn btn-dark ${showSkeleton ? 'active' : ''}`}
-                style={{ padding: '6px 8px', fontSize: 11 }}
-                onClick={handleToggleSkeleton}
-                title="骨格オーバーレイ ON/OFF"
-              >
-                <PersonStanding size={13} />
-                骨格
-              </button>
-            )}
-            {sourceType === 'local' && (
-              <button
-                className={`btn btn-dark ${mirrorRef ? 'active' : ''}`}
-                style={{ padding: '6px 8px', fontSize: 11 }}
-                onClick={() => setMirrorRef((v) => !v)}
-                title="お手本を左右反転"
-              >
-                <FlipHorizontal2 size={13} />
-                本
-              </button>
-            )}
+          {sourceType === 'local' && (
             <button
-              className={`btn btn-dark ${mirrorMy ? 'active' : ''}`}
-              style={{ padding: '6px 8px', fontSize: 11 }}
-              onClick={() => setMirrorMy((v) => !v)}
-              title="自分を左右反転"
+              className={`btn btn-dark ${showSkeleton ? 'active' : ''}`}
+              style={{ padding: '6px 10px', fontSize: 11 }}
+              onClick={handleToggleSkeleton}
+              title="骨格オーバーレイ ON/OFF"
             >
-              <FlipHorizontal2 size={13} />
-              自
+              <PersonStanding size={13} />
+              骨格
             </button>
-          </div>
+          )}
         </div>
       </div>
     </>

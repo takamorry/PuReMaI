@@ -533,6 +533,36 @@ body,
   background: rgba(239, 68, 68, 0.88);
 }
 
+.pane-flip-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 10;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  width: 34px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.pane-flip-btn:active {
+  transform: translateX(-50%) scale(0.93);
+}
+
+.pane-flip-btn.active {
+  background: rgba(236, 109, 156, 0.92);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: #fff;
+}
+
 .countdown-overlay {
   position: absolute;
   inset: 0;
